@@ -1,0 +1,247 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+  previewFeatures = ["relationJoins"]
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ============================================
+// CMS Models
+// ============================================
+
+model Post {
+  id              Int       @id @default(autoincrement())
+  title           String
+  slug            String?   @unique
+  excerpt         String?   // Short summary for cards
+  content         String    // Rich text content
+  coverImage      String?   // Main cover image
+  category        String?   // Blog category
+  tags            Json?     // Array of tags
+  type            String    // Keep for backward compatibility
+  thumbnail       String?   // Keep for backward compatibility
+  status          PostStatus @default(DRAFT)
+  published       Boolean   @default(false)  // Keep for backward compatibility
+  publishedAt     DateTime?
+  trashed         Boolean   @default(false)
+  featured        Boolean   @default(false)  // Mark article as featured on blog homepage
+
+  // SEO fields
+  metaTitle       String?
+  metaDescription String?
+
+  // Author
+  authorId        String?   // Supabase user ID
+  author          Json      // Keep for backward compatibility
+
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([slug])
+  @@index([status])
+  @@index([featured])
+}
+
+model PageBlock {
+  id          Int         @id @default(autoincrement())
+  name        String      @unique  // e.g., "hero", "about", "faq"
+  slug        String      @unique  // URL-friendly identifier
+  title       String                // Display title
+  description String?               // Block description
+  type        BlockType             // SIMPLE (Hero) or MULTI_ITEM (FAQ)
+  isVisible   Boolean     @default(true)
+  order       Int         @default(0)  // Display order
+  config      Json?                 // Flexible config for block-specific settings
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  contents    PageContent[]
+
+  @@index([slug])
+  @@index([order])
+}
+
+model PageContent {
+  id          Int       @id @default(autoincrement())
+  pageBlockId Int
+  pageBlock   PageBlock @relation(fields: [pageBlockId], references: [id], onDelete: Cascade)
+
+  title       String?
+  description String?   // Can be plain text or rich text
+  content     Json?     // Flexible storage for additional data
+  icon        String?   // Lucide icon name
+  color       String?   // Hex color code
+  image       String?   // Image URL/path
+  isVisible   Boolean   @default(true)
+  order       Int       @default(0)
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([pageBlockId])
+  @@index([order])
+}
+
+// ============================================
+// Asset Library Models
+// ============================================
+
+model Asset {
+  id           Int      @id @default(autoincrement())
+  filename     String
+  description  String?
+  fullPath     String
+  path         String
+  type         String
+  size         Int      @default(0)// File size in bytes (0 for video embeds)
+  url          String
+  createdAt    DateTime @default(now())
+  collections  AssetCollection[]
+}
+
+model Collection {
+  id          Int      @id @default(autoincrement())
+  title       String
+  description String?
+  thumbnail   String?
+  type        String?  // "any" | "images" | "videos" | "pdf"
+  color       String?  // Hex color for collection card
+  icon        String?  // Lucide icon name
+  pinned      Boolean  @default(false)  // Show in pinned section
+  default     Boolean  @default(false)  // System collection, cannot be deleted
+  assets      AssetCollection[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now())
+}
+
+// Junction table for many-to-many relationship between Assets and Collections
+model AssetCollection {
+  id           Int        @id @default(autoincrement())
+  assetId      Int
+  collectionId Int
+  createdAt    DateTime   @default(now())
+
+  asset        Asset      @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+
+  @@unique([assetId, collectionId])
+  @@index([assetId])
+  @@index([collectionId])
+}
+
+// ============================================
+// RBAC (Role-Based Access Control) Models
+// ============================================
+
+model UserProfile {
+  id            Int       @id @default(autoincrement())
+  supabaseId    String    @unique
+  email         String    @unique
+  firstName     String
+  lastName      String
+  avatar        String?
+  status        UserStatus @default(ACTIVE)
+  preferences   Json?     // UI preferences (theme, notifications, etc.)
+
+  // User level/role assignment
+  userLevelId   Int
+  userLevel     UserLevel @relation(fields: [userLevelId], references: [id])
+
+  // Custom permission overrides for this specific user
+  permissions   UserPermission[]
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([supabaseId])
+  @@index([email])
+  @@index([userLevelId])
+}
+
+model UserLevel {
+  id              Int       @id @default(autoincrement())
+  name            String    @unique
+  description     String?
+  isSystemLevel   Boolean   @default(false)  // Prevent deletion of core levels
+
+  users           UserProfile[]
+  permissions     Permission[]
+
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}
+
+model Permission {
+  id              Int       @id @default(autoincrement())
+  userLevelId     Int
+  userLevel       UserLevel @relation(fields: [userLevelId], references: [id], onDelete: Cascade)
+
+  resource        String
+  action          PermissionAction
+
+  @@unique([userLevelId, resource, action])
+  @@index([userLevelId])
+}
+
+model UserPermission {
+  id              Int       @id @default(autoincrement())
+  userProfileId   Int
+  userProfile     UserProfile @relation(fields: [userProfileId], references: [id], onDelete: Cascade)
+
+  resource        String
+  action          PermissionAction
+  granted         Boolean   // true = grant, false = revoke
+
+  @@unique([userProfileId, resource, action])
+  @@index([userProfileId])
+}
+
+model PasswordResetToken {
+  id          Int      @id @default(autoincrement())
+  email       String
+  token       String   @unique
+  expiresAt   DateTime
+  used        Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([email])
+  @@index([token])
+}
+
+// ============================================
+// Enums
+// ============================================
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  PENDING
+}
+
+enum PermissionAction {
+  VIEW
+  CREATE
+  EDIT
+  DELETE
+  EXPORT
+  GENERATE_REPORT
+  PROMOTE
+}
+
+enum BlockType {
+  SIMPLE      // For blocks like Hero with single content/image
+  MULTI_ITEM  // For blocks like FAQ with multiple items
+}
+
+enum PostStatus {
+  DRAFT
+  PUBLISHED
+  SCHEDULED
+}
